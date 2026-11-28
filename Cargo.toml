@@ -1,0 +1,7 @@
+[package]
+name = "typed-tls"
+version = "0.1.0"
+edition = "2024"
+description = "Typed thread-local context with scoped installation for owned and borrowed values"
+readme = "README.md"
+publish = false

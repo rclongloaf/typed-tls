@@ -1,0 +1,103 @@
+use std::cell::Cell;
+use std::error::Error;
+use std::fmt;
+use std::ptr;
+use std::thread::LocalKey;
+
+/// Selects a borrowed TLS slot and its exact referent type.
+///
+/// Prefer [`crate::declare_borrowed_tls_key!`] over handwritten implementations.
+/// Implementations must always return the same dedicated slot.
+pub trait BorrowedTlsKey: 'static {
+    /// The referent type. The reference installed with [`with_borrowed`] can
+    /// borrow a stack-local value.
+    type Value: ?Sized + 'static;
+
+    #[doc(hidden)]
+    fn slot() -> &'static LocalKey<BorrowedSlot<Self::Value>>;
+}
+
+#[doc(hidden)]
+pub struct BorrowedSlot<T: ?Sized>(Cell<Option<*const T>>);
+
+impl<T: ?Sized> BorrowedSlot<T> {
+    pub const fn empty() -> Self {
+        Self(Cell::new(None))
+    }
+}
+
+struct Restore<'a, T: ?Sized> {
+    slot: &'a BorrowedSlot<T>,
+    previous: Option<*const T>,
+}
+
+impl<T: ?Sized> Drop for Restore<'_, T> {
+    fn drop(&mut self) {
+        self.slot.0.set(self.previous);
+    }
+}
+
+/// An error reading a borrowed TLS slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BorrowedTlsError {
+    /// The calling thread has no accessible value installed for this key.
+    NotInstalled,
+}
+
+impl fmt::Display for BorrowedTlsError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotInstalled => {
+                formatter.write_str("no value installed for the borrowed TLS key")
+            }
+        }
+    }
+}
+
+impl Error for BorrowedTlsError {}
+
+/// Installs a shared reference for the duration of a synchronous callback.
+///
+/// The previous reference is restored when the callback returns or unwinds.
+/// This works with non-`Clone` values and dynamically sized types such as `str`.
+pub fn with_borrowed<K: BorrowedTlsKey, R>(value: &K::Value, body: impl FnOnce() -> R) -> R {
+    K::slot().with(|slot| {
+        let previous = slot.0.replace(Some(ptr::from_ref(value)));
+        let _restore = Restore { slot, previous };
+
+        body()
+    })
+}
+
+/// Calls `body` with the reference installed for this key on the calling thread.
+///
+/// Returns [`BorrowedTlsError::NotInstalled`] without calling `body` if the slot
+/// is empty or unavailable during thread teardown.
+///
+/// The callback can return an owned result, but cannot make the borrowed
+/// reference escape.
+///
+/// ```compile_fail
+/// use typed_tls::{declare_borrowed_tls_key, try_with_current, with_borrowed};
+/// declare_borrowed_tls_key!(Text: String);
+/// let text = String::from("hello");
+/// let escaped = with_borrowed::<Text, _>(&text, || {
+///     try_with_current::<Text, _>(|current| current).unwrap()
+/// });
+/// assert_eq!(escaped, "hello");
+/// ```
+pub fn try_with_current<K: BorrowedTlsKey, R>(
+    body: impl for<'a> FnOnce(&'a K::Value) -> R,
+) -> Result<R, BorrowedTlsError> {
+    K::slot()
+        .try_with(|slot| {
+            let pointer = slot.0.get().ok_or(BorrowedTlsError::NotInstalled)?;
+
+            // SAFETY: Only with_borrowed installs a pointer, from a shared reference
+            // that is valid until its callback returns. Restore removes the pointer
+            // before that call exits, even on unwind. The slot is thread-local,
+            // and the callback's higher-ranked lifetime keeps the read within it.
+            Ok(body(unsafe { &*pointer }))
+        })
+        .unwrap_or(Err(BorrowedTlsError::NotInstalled))
+}
