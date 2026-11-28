@@ -75,18 +75,50 @@ pub fn with<K: BorrowedTlsKey, R>(value: &K::Value, body: impl FnOnce() -> R) ->
 
 /// Calls `body` with the reference installed for this key on the calling thread.
 ///
+/// A callback can return a clone of the value and use that clone after the
+/// installation ends.
+///
+/// ```
+/// use typed_tls::borrowed::{declare_tls_key, with, with_current};
+///
+/// declare_tls_key!(Text: String);
+///
+/// let copy = {
+///     let text = String::from("hello");
+///     with::<Text, _>(&text, || with_current::<Text, _>(String::clone))
+/// };
+/// assert_eq!(copy, "hello");
+/// ```
+///
+/// # Panics
+///
+/// Panics if this key has no accessible value installed. Use
+/// [`try_with_current`] to handle a missing value.
+#[track_caller]
+pub fn with_current<K: BorrowedTlsKey, R>(body: impl for<'a> FnOnce(&'a K::Value) -> R) -> R {
+    match try_with_current::<K, R>(body) {
+        Ok(result) => result,
+        Err(BorrowedTlsError::NotInstalled) => panic!(
+            "typed_tls.contract: no value installed for {}",
+            std::any::type_name::<K>()
+        ),
+    }
+}
+
+/// Calls `body` with the reference installed for this key on the calling thread.
+///
 /// Returns [`BorrowedTlsError::NotInstalled`] without calling `body` if the slot
 /// is empty or unavailable during thread teardown.
 ///
-/// The callback can return an owned result, but cannot make the borrowed
-/// reference escape.
+/// The callback can return an owned result. Cloning the reference itself
+/// still ties the result to the callback's lifetime.
 ///
 /// ```compile_fail
 /// use typed_tls::borrowed::{declare_tls_key, try_with_current, with};
 /// declare_tls_key!(Text: String);
 /// let text = String::from("hello");
 /// let escaped = with::<Text, _>(&text, || {
-///     try_with_current::<Text, _>(|current| current).unwrap()
+///     try_with_current::<Text, _>(|current| Clone::clone(&current)).unwrap()
 /// });
 /// assert_eq!(escaped, "hello");
 /// ```

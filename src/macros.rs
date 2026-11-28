@@ -40,15 +40,17 @@ macro_rules! declare_tls_key {
 /// Declares a zero-sized key with its own slot for a shared reference.
 ///
 /// ```
-/// use typed_tls::borrowed::{BorrowedTlsError, declare_tls_key, try_with_current, with};
+/// use typed_tls::borrowed::{
+///     BorrowedTlsError, declare_tls_key, try_with_current, with, with_current,
+/// };
 ///
 /// declare_tls_key!(pub Label: str);
 ///
 /// let label = String::from("hello");
 /// let len = with::<Label, _>(label.as_str(), || {
-///     try_with_current::<Label, _>(str::len)
+///     with_current::<Label, _>(str::len)
 /// });
-/// assert_eq!(len, Ok(5));
+/// assert_eq!(len, 5);
 /// assert_eq!(try_with_current::<Label, _>(str::len), Err(BorrowedTlsError::NotInstalled));
 /// ```
 #[macro_export]

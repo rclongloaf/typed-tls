@@ -3,7 +3,8 @@
 //! Declare a key with [`declare_tls_key!`] to install an owned value with [`with`]
 //! and read a clone with [`get_tls`]. To share a reference, declare a key
 //! with [`borrowed::declare_tls_key!`], install the reference with
-//! [`borrowed::with`], and read it through [`borrowed::try_with_current`].
+//! [`borrowed::with`], and read it through [`borrowed::with_current`].
+//! Use [`borrowed::try_with_current`] when the key can be unset.
 //!
 //! Every key has an independent slot in each thread. Nested installations
 //! restore the previous value when the callback returns or unwinds.

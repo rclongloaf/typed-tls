@@ -3,7 +3,7 @@ use std::ptr;
 use std::thread;
 
 use typed_tls::borrowed::{
-    BorrowedTlsError::NotInstalled, declare_tls_key, try_with_current, with,
+    BorrowedTlsError::NotInstalled, declare_tls_key, try_with_current, with, with_current,
 };
 
 declare_tls_key!(Label: str);
@@ -18,6 +18,12 @@ fn missing_value_returns_an_error_without_calling_the_reader() {
 }
 
 #[test]
+#[should_panic(expected = "typed_tls.contract: no value installed for borrowed::Label")]
+fn missing_required_value_panics_without_calling_the_reader() {
+    with_current::<Label, ()>(|_| panic!("reader called without a context"));
+}
+
+#[test]
 fn reads_the_same_stack_value_without_a_clone_bound() {
     struct Config {
         port: u16,
@@ -27,13 +33,13 @@ fn reads_the_same_stack_value_without_a_clone_bound() {
 
     let config = Config { port: 8080 };
     let port = with::<ConfigKey, _>(&config, || {
-        try_with_current::<ConfigKey, _>(|current| {
+        with_current::<ConfigKey, _>(|current| {
             assert!(ptr::eq(current, &config));
             current.port
         })
     });
 
-    assert_eq!(port, Ok(8080));
+    assert_eq!(port, 8080);
     assert_eq!(
         try_with_current::<ConfigKey, _>(|current| current.port),
         Err(NotInstalled)
