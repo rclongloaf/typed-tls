@@ -1,0 +1,37 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Rust ${{ matrix.toolchain }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        toolchain: ["1.85.0", stable]
+    env:
+      TYPED_TLS_TOOLCHAIN: ${{ matrix.toolchain }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$TYPED_TLS_TOOLCHAIN" --profile minimal
+      - name: Test the crate
+        run: cargo "+$TYPED_TLS_TOOLCHAIN" test --locked
+      - name: Test README examples
+        run: |
+          cargo "+$TYPED_TLS_TOOLCHAIN" build --locked
+          for readme in README.md README.ru.md; do
+            rustdoc "+$TYPED_TLS_TOOLCHAIN" --test --edition 2024 \
+              --extern typed_tls=target/debug/libtyped_tls.rlib "$readme"
+          done
+      - name: Check formatting and lints
+        if: matrix.toolchain == 'stable'
+        run: |
+          rustup component add --toolchain stable rustfmt clippy
+          cargo +stable fmt --check
+          cargo +stable clippy --all-targets --locked -- -D warnings

@@ -4,10 +4,58 @@ use std::panic::catch_unwind;
 use std::ptr;
 use std::thread;
 
-use typed_tls::{AccessError::NotInstalled, ScopedKey, scoped_tls};
+use typed_tls::{AccessError::NotInstalled, ScopedKey, TlsKey, scoped_tls, typed_tls};
 
 scoped_tls!(static LABEL: str);
 scoped_tls!(static OTHER_LABEL: str);
+
+#[test]
+fn generated_key_types_with_the_same_value_type_have_independent_slots() {
+    typed_tls!(First: str);
+    typed_tls!(Second: str);
+
+    fn read<K: TlsKey<Value = str>>() -> usize {
+        K::with(str::len)
+    }
+
+    First::set("first", || {
+        assert_eq!(Second::try_with(str::len), Err(NotInstalled));
+
+        Second::set("second", || {
+            assert_eq!(read::<First>(), 5);
+            assert_eq!(read::<Second>(), 6);
+        });
+
+        assert!(First::is_set());
+        assert!(!Second::is_set());
+    });
+
+    assert!(!First::is_set());
+}
+
+#[test]
+fn type_and_named_key_share_the_same_slot() {
+    typed_tls!(Label: str = &LABEL);
+
+    fn length<K: TlsKey<Value = str>>() -> usize {
+        K::with(str::len)
+    }
+
+    assert!(ptr::eq(Label::KEY, &LABEL));
+    assert!(!Label::is_set());
+    assert_eq!(Label::try_with(str::len), Err(NotInstalled));
+
+    Label::set("outer", || {
+        assert!(Label::is_set());
+        assert_eq!(LABEL.with(str::len), 5);
+
+        LABEL.set("inner label", || assert_eq!(length::<Label>(), 11));
+
+        assert_eq!(Label::try_with(str::len), Ok(5));
+    });
+
+    assert!(!LABEL.is_set());
+}
 
 #[test]
 fn missing_value_returns_an_error_without_calling_the_reader() {
