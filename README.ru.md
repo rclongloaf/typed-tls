@@ -22,18 +22,16 @@ assert_eq!(with::<RequestId, _>(42, request_id), 42);
 
 ## Заимствованные значения
 
-`with_borrowed` устанавливает общую ссылку на существующее значение, в том числе на локальную переменную. `try_with_current` передаёт `&T` на время колбэка чтения. Колбэк может вернуть владеющий результат, а компилятор ограничивает время жизни ссылки этим вызовом. Если значение не установлено, чтение возвращает `Err(BorrowedTlsError::NotInstalled)` и пропускает колбэк.
+`borrowed::with` устанавливает общую ссылку на существующее значение, в том числе на локальную переменную. `try_with_current` передаёт `&T` на время колбэка чтения. Колбэк может вернуть владеющий результат, а компилятор ограничивает время жизни ссылки этим вызовом. Если значение не установлено, чтение возвращает `Err(BorrowedTlsError::NotInstalled)` и пропускает колбэк.
 
 ```rust
-use typed_tls::{
-    BorrowedTlsError, declare_borrowed_tls_key, try_with_current, with_borrowed,
-};
+use typed_tls::borrowed::{BorrowedTlsError, declare_tls_key, try_with_current, with};
 
 struct Config {
     port: u16,
 }
 
-declare_borrowed_tls_key!(CurrentConfig: Config);
+declare_tls_key!(CurrentConfig: Config);
 
 fn port() -> Result<u16, BorrowedTlsError> {
     try_with_current::<CurrentConfig, _>(|config| config.port)
@@ -41,7 +39,7 @@ fn port() -> Result<u16, BorrowedTlsError> {
 
 let config = Config { port: 8080 };
 
-assert_eq!(with_borrowed::<CurrentConfig, _>(&config, port), Ok(8080));
+assert_eq!(with::<CurrentConfig, _>(&config, port), Ok(8080));
 assert_eq!(port(), Err(BorrowedTlsError::NotInstalled));
 ```
 

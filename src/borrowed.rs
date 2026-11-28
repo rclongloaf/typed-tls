@@ -1,15 +1,19 @@
+//! Thread-local access to shared references for synchronous callbacks.
+
 use std::cell::Cell;
 use std::error::Error;
 use std::fmt;
 use std::ptr;
 use std::thread::LocalKey;
 
+pub use crate::declare_borrowed_tls_key as declare_tls_key;
+
 /// Selects a borrowed TLS slot and its exact referent type.
 ///
-/// Prefer [`crate::declare_borrowed_tls_key!`] over handwritten implementations.
+/// Prefer [`declare_tls_key!`] over handwritten implementations.
 /// Implementations must always return the same dedicated slot.
 pub trait BorrowedTlsKey: 'static {
-    /// The referent type. The reference installed with [`with_borrowed`] can
+    /// The referent type. The reference installed with [`with`] can
     /// borrow a stack-local value.
     type Value: ?Sized + 'static;
 
@@ -60,7 +64,7 @@ impl Error for BorrowedTlsError {}
 ///
 /// The previous reference is restored when the callback returns or unwinds.
 /// This works with non-`Clone` values and dynamically sized types such as `str`.
-pub fn with_borrowed<K: BorrowedTlsKey, R>(value: &K::Value, body: impl FnOnce() -> R) -> R {
+pub fn with<K: BorrowedTlsKey, R>(value: &K::Value, body: impl FnOnce() -> R) -> R {
     K::slot().with(|slot| {
         let previous = slot.0.replace(Some(ptr::from_ref(value)));
         let _restore = Restore { slot, previous };
@@ -78,10 +82,10 @@ pub fn with_borrowed<K: BorrowedTlsKey, R>(value: &K::Value, body: impl FnOnce()
 /// reference escape.
 ///
 /// ```compile_fail
-/// use typed_tls::{declare_borrowed_tls_key, try_with_current, with_borrowed};
-/// declare_borrowed_tls_key!(Text: String);
+/// use typed_tls::borrowed::{declare_tls_key, try_with_current, with};
+/// declare_tls_key!(Text: String);
 /// let text = String::from("hello");
-/// let escaped = with_borrowed::<Text, _>(&text, || {
+/// let escaped = with::<Text, _>(&text, || {
 ///     try_with_current::<Text, _>(|current| current).unwrap()
 /// });
 /// assert_eq!(escaped, "hello");
@@ -93,7 +97,7 @@ pub fn try_with_current<K: BorrowedTlsKey, R>(
         .try_with(|slot| {
             let pointer = slot.0.get().ok_or(BorrowedTlsError::NotInstalled)?;
 
-            // SAFETY: Only with_borrowed installs a pointer, from a shared reference
+            // SAFETY: Only with installs a pointer, from a shared reference
             // that is valid until its callback returns. Restore removes the pointer
             // before that call exits, even on unwind. The slot is thread-local,
             // and the callback's higher-ranked lifetime keeps the read within it.

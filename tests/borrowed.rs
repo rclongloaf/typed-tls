@@ -2,12 +2,12 @@ use std::panic::catch_unwind;
 use std::ptr;
 use std::thread;
 
-use typed_tls::{
-    BorrowedTlsError::NotInstalled, declare_borrowed_tls_key, try_with_current, with_borrowed,
+use typed_tls::borrowed::{
+    BorrowedTlsError::NotInstalled, declare_tls_key, try_with_current, with,
 };
 
-declare_borrowed_tls_key!(Label: str);
-declare_borrowed_tls_key!(OtherLabel: str);
+declare_tls_key!(Label: str);
+declare_tls_key!(OtherLabel: str);
 
 #[test]
 fn missing_value_returns_an_error_without_calling_the_reader() {
@@ -23,10 +23,10 @@ fn reads_the_same_stack_value_without_a_clone_bound() {
         port: u16,
     }
 
-    declare_borrowed_tls_key!(ConfigKey: Config);
+    declare_tls_key!(ConfigKey: Config);
 
     let config = Config { port: 8080 };
-    let port = with_borrowed::<ConfigKey, _>(&config, || {
+    let port = with::<ConfigKey, _>(&config, || {
         try_with_current::<ConfigKey, _>(|current| {
             assert!(ptr::eq(current, &config));
             current.port
@@ -45,9 +45,9 @@ fn nested_installation_keeps_active_readers_valid_and_restores_previous_value() 
     let outer = String::from("outer");
     let inner = String::from("inner");
 
-    with_borrowed::<Label, _>(&outer, || {
+    with::<Label, _>(&outer, || {
         try_with_current::<Label, _>(|before| {
-            with_borrowed::<Label, _>(&inner, || {
+            with::<Label, _>(&inner, || {
                 assert_eq!(
                     try_with_current::<Label, _>(str::to_owned),
                     Ok(inner.clone())
@@ -69,10 +69,10 @@ fn nested_installation_keeps_active_readers_valid_and_restores_previous_value() 
 
 #[test]
 fn unwind_restores_the_previous_reference() {
-    with_borrowed::<Label, _>("outer", || {
+    with::<Label, _>("outer", || {
         let result = catch_unwind(|| {
             let inner = String::from("inner");
-            with_borrowed::<Label, _>(&inner, || {
+            with::<Label, _>(&inner, || {
                 try_with_current::<Label, _>(|current| {
                     assert_eq!(current, "inner");
                     panic!("unwind context");
@@ -93,13 +93,13 @@ fn unwind_restores_the_previous_reference() {
 
 #[test]
 fn keys_of_the_same_type_are_independent() {
-    with_borrowed::<Label, _>("outer", || {
+    with::<Label, _>("outer", || {
         assert_eq!(
             try_with_current::<OtherLabel, _>(str::len),
             Err(NotInstalled)
         );
 
-        with_borrowed::<OtherLabel, _>("other label", || {
+        with::<OtherLabel, _>("other label", || {
             assert_eq!(try_with_current::<Label, _>(str::len), Ok(5));
             assert_eq!(try_with_current::<OtherLabel, _>(str::len), Ok(11));
         });
@@ -114,12 +114,12 @@ fn keys_of_the_same_type_are_independent() {
 
 #[test]
 fn each_thread_has_its_own_reference() {
-    with_borrowed::<Label, _>("outer", || {
+    with::<Label, _>("outer", || {
         thread::spawn(|| {
             assert_eq!(try_with_current::<Label, _>(str::len), Err(NotInstalled));
 
             let inner = String::from("other thread");
-            with_borrowed::<Label, _>(&inner, || {
+            with::<Label, _>(&inner, || {
                 assert_eq!(try_with_current::<Label, _>(str::len), Ok(12));
             });
 

@@ -40,14 +40,12 @@ macro_rules! declare_tls_key {
 /// Declares a zero-sized key with its own slot for a shared reference.
 ///
 /// ```
-/// use typed_tls::{
-///     BorrowedTlsError, declare_borrowed_tls_key, try_with_current, with_borrowed,
-/// };
+/// use typed_tls::borrowed::{BorrowedTlsError, declare_tls_key, try_with_current, with};
 ///
-/// declare_borrowed_tls_key!(pub Label: str);
+/// declare_tls_key!(pub Label: str);
 ///
 /// let label = String::from("hello");
-/// let len = with_borrowed::<Label, _>(label.as_str(), || {
+/// let len = with::<Label, _>(label.as_str(), || {
 ///     try_with_current::<Label, _>(str::len)
 /// });
 /// assert_eq!(len, Ok(5));
@@ -60,7 +58,7 @@ macro_rules! declare_borrowed_tls_key {
         #[derive(Clone, Copy, Debug, Default)]
         $vis struct $name;
 
-        impl $crate::BorrowedTlsKey for $name {
+        impl $crate::borrowed::BorrowedTlsKey for $name {
             type Value = $value;
 
             fn slot() -> &'static ::std::thread::LocalKey<

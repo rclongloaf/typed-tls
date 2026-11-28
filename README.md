@@ -22,18 +22,16 @@ assert_eq!(with::<RequestId, _>(42, request_id), 42);
 
 ## Borrowed values
 
-`with_borrowed` installs a shared reference to an existing value, including a stack-local value. `try_with_current` gives the reader an `&T` for the duration of its callback. The callback can return an owned result, and the compiler keeps the reference from escaping. A read outside the installation returns `Err(BorrowedTlsError::NotInstalled)` without calling the reader.
+`borrowed::with` installs a shared reference to an existing value, including a stack-local value. `try_with_current` gives the reader an `&T` for the duration of its callback. The callback can return an owned result, and the compiler keeps the reference from escaping. A read outside the installation returns `Err(BorrowedTlsError::NotInstalled)` without calling the reader.
 
 ```rust
-use typed_tls::{
-    BorrowedTlsError, declare_borrowed_tls_key, try_with_current, with_borrowed,
-};
+use typed_tls::borrowed::{BorrowedTlsError, declare_tls_key, try_with_current, with};
 
 struct Config {
     port: u16,
 }
 
-declare_borrowed_tls_key!(CurrentConfig: Config);
+declare_tls_key!(CurrentConfig: Config);
 
 fn port() -> Result<u16, BorrowedTlsError> {
     try_with_current::<CurrentConfig, _>(|config| config.port)
@@ -41,7 +39,7 @@ fn port() -> Result<u16, BorrowedTlsError> {
 
 let config = Config { port: 8080 };
 
-assert_eq!(with_borrowed::<CurrentConfig, _>(&config, port), Ok(8080));
+assert_eq!(with::<CurrentConfig, _>(&config, port), Ok(8080));
 assert_eq!(port(), Err(BorrowedTlsError::NotInstalled));
 ```
 
