@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
-use std::panic::catch_unwind;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::thread;
 
-use typed_tls::{AccessError::NotInstalled, ScopedKey, TlsKey, scoped_tls, typed_tls};
+use typed_tls::{
+    AccessError::NotInstalled, Fixed, ScopedKey, ScopedValue, TlsKey, scoped_tls, typed_tls,
+};
 
 scoped_tls!(static LABEL: str);
 scoped_tls!(static OTHER_LABEL: str);
@@ -14,7 +16,7 @@ fn generated_key_types_with_the_same_value_type_have_independent_slots() {
     typed_tls!(First: str);
     typed_tls!(Second: str);
 
-    fn read<K: TlsKey<Value = str>>() -> usize {
+    fn read<K: TlsKey<Item = Fixed<str>>>() -> usize {
         K::with(str::len)
     }
 
@@ -37,7 +39,7 @@ fn generated_key_types_with_the_same_value_type_have_independent_slots() {
 fn type_and_named_key_share_the_same_slot() {
     typed_tls!(Label: str = &LABEL);
 
-    fn length<K: TlsKey<Value = str>>() -> usize {
+    fn length<K: TlsKey<Item = Fixed<str>>>() -> usize {
         K::with(str::len)
     }
 
@@ -137,7 +139,7 @@ fn unwind_restores_the_previous_reference() {
 
 #[test]
 fn keys_of_the_same_type_are_independent() {
-    fn len(key: &ScopedKey<str>) -> usize {
+    fn len(key: &ScopedKey<Fixed<str>>) -> usize {
         key.with(str::len)
     }
 
@@ -184,10 +186,9 @@ fn a_trait_object_key_can_borrow_a_non_send_listener() {
     scoped_tls!(static LISTENER: dyn Fn() -> u32);
 
     let counter = Rc::new(Cell::new(0));
-    let shared = counter.clone();
-    let listener = move || {
-        shared.set(shared.get() + 1);
-        shared.get()
+    let listener = || {
+        counter.set(counter.get() + 1);
+        counter.get()
     };
 
     assert_eq!(
@@ -195,4 +196,126 @@ fn a_trait_object_key_can_borrow_a_non_send_listener() {
         1
     );
     assert_eq!(counter.get(), 1);
+}
+
+#[test]
+fn a_borrowed_listener_can_forward_to_its_predecessor() {
+    scoped_tls!(static LISTENER: dyn Fn() -> u32);
+
+    let outer_value = 20;
+    let inner_value = 22;
+    let outer = || outer_value;
+
+    LISTENER.set(&outer, || {
+        LISTENER.with(|previous| {
+            let forward = || previous() + inner_value;
+            let panic = catch_unwind(AssertUnwindSafe(|| {
+                LISTENER.set(&forward, || {
+                    assert!(LISTENER.is_set());
+                    assert_eq!(LISTENER.try_with(|current| current()), Ok(42));
+                    panic!("unwind borrowed listener");
+                });
+            }));
+
+            assert_eq!(
+                panic.unwrap_err().downcast_ref::<&str>().copied(),
+                Some("unwind borrowed listener")
+            );
+            assert_eq!(LISTENER.with(|current| current()), 20);
+        });
+    });
+
+    assert!(!LISTENER.is_set());
+    assert_eq!(LISTENER.try_with(|current| current()), Err(NotInstalled));
+}
+
+#[test]
+fn an_explicit_family_can_borrow_data() {
+    struct Request<'scope> {
+        path: &'scope str,
+    }
+
+    scoped_tls!(
+        static REQUEST: for<'short> Request<'short>;
+    );
+
+    let path = String::from("/ready");
+    let request = Request { path: &path };
+    REQUEST.set(&request, || {
+        assert_eq!(REQUEST.with(|current| current.path.len()), 6);
+    });
+}
+
+#[test]
+fn an_explicit_static_object_has_a_fixed_type_key() {
+    scoped_tls!(static LISTENER: dyn Fn() -> u32 + 'static);
+
+    fn call(key: &ScopedKey<Fixed<dyn Fn() -> u32>>) -> u32 {
+        key.with(|listener| listener())
+    }
+
+    LISTENER.set(&|| 42, || assert_eq!(call(&LISTENER), 42));
+}
+
+#[test]
+fn a_typed_listener_key_accepts_local_captures() {
+    typed_tls!(Listener: dyn Fn() -> u32);
+
+    let local = 42;
+    let listener = || local;
+    let result = Listener::set(&listener, || Listener::with(|current| current()));
+
+    assert_eq!(result, 42);
+    assert_eq!(Listener::try_with(|current| current()), Err(NotInstalled));
+}
+
+#[test]
+fn a_typed_listener_can_reuse_an_existing_borrowed_key() {
+    type ListenerFamily = dyn for<'scope> ScopedValue<'scope, Value = dyn Fn() -> u32 + 'scope>;
+
+    scoped_tls!(static LISTENER: dyn Fn() -> u32);
+    typed_tls!(Listener: dyn Fn() -> u32 = &LISTENER);
+
+    fn current<K: TlsKey<Item = ListenerFamily>>() -> u32 {
+        K::with(|listener| listener())
+    }
+
+    let outer_value = 20;
+    let inner_value = 22;
+    let outer = || outer_value;
+
+    LISTENER.set(&outer, || {
+        Listener::with(|previous| {
+            let forward = || previous() + inner_value;
+            Listener::set(&forward, || {
+                assert_eq!(LISTENER.with(|listener| listener()), 42);
+                assert_eq!(current::<Listener>(), 42);
+            });
+        });
+
+        assert_eq!(current::<Listener>(), 20);
+    });
+
+    assert!(!Listener::is_set());
+}
+
+#[test]
+fn typed_keys_accept_an_explicit_lifetime() {
+    struct Request<'scope>(&'scope str);
+
+    typed_tls!(Owned: for<'scope> Request<'scope>);
+    scoped_tls!(static REQUEST: for<'scope> Request<'scope>);
+    typed_tls!(Shared: for<'scope> Request<'scope> = &REQUEST);
+
+    let text = String::from("ready");
+    let request = Request(&text);
+
+    Owned::set(&request, || {
+        assert_eq!(Owned::with(|request| request.0.len()), 5);
+        assert!(!Shared::is_set());
+    });
+    Shared::set(&request, || {
+        assert!(REQUEST.is_set());
+        assert_eq!(Shared::with(|request| request.0.len()), 5);
+    });
 }

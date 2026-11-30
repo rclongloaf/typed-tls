@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Both `scoped_tls!` and `typed_tls!` accept values that borrow local data. Use `dyn Trait` or declare a lifetime explicitly with `for<'scope> Type<'scope>`.
+- Explicit key types with a fixed value type now use `ScopedKey<Fixed<T>>`. Use `dyn Trait + 'static` for a fixed trait object type.
+- Generic bounds and manual implementations of `TlsKey` now use `Item`, for example `TlsKey<Item = Fixed<str>>`.
+
 ## 1.0.0
 
 First release on crates.io.

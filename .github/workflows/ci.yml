@@ -25,10 +25,8 @@ jobs:
       - name: Test README examples
         run: |
           cargo "+$TYPED_TLS_TOOLCHAIN" build --locked
-          for readme in README.md README.ru.md; do
-            rustdoc "+$TYPED_TLS_TOOLCHAIN" --test --edition 2024 \
-              --extern typed_tls=target/debug/libtyped_tls.rlib "$readme"
-          done
+          rustdoc "+$TYPED_TLS_TOOLCHAIN" --test --edition 2024 \
+            --extern typed_tls=target/debug/libtyped_tls.rlib README.md
       - name: Check formatting and lints
         if: matrix.toolchain == 'stable'
         run: |

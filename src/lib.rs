@@ -16,7 +16,7 @@
 mod key;
 mod macros;
 
-pub use key::{AccessError, ScopedKey};
+pub use key::{AccessError, Fixed, ScopedKey, ScopedValue};
 
 /// Associates a type with a named TLS key.
 ///
@@ -27,32 +27,35 @@ pub use key::{AccessError, ScopedKey};
 /// key through a type parameter and share the same slot as direct callers.
 ///
 /// ```
-/// use typed_tls::{ScopedKey, TlsKey, scoped_tls};
+/// use typed_tls::{Fixed, ScopedKey, TlsKey, scoped_tls};
 ///
 /// scoped_tls!(static LABEL: str);
 ///
 /// struct Labels;
 ///
 /// impl TlsKey for Labels {
-///     type Value = str;
-///     const KEY: &'static ScopedKey<str> = &LABEL;
+///     type Item = Fixed<str>;
+///     const KEY: &'static ScopedKey<Self::Item> = &LABEL;
 /// }
 ///
-/// fn length<K: TlsKey<Value = str>>() -> usize {
+/// fn length<K: TlsKey<Item = Fixed<str>>>() -> usize {
 ///     K::with(str::len)
 /// }
 ///
 /// assert_eq!(Labels::set("hello", length::<Labels>), 5);
 /// ```
 pub trait TlsKey {
-    /// The value this key references.
-    type Value: ?Sized + 'static;
+    /// Selects the installed value type at every scope lifetime.
+    type Item: ?Sized + for<'scope> ScopedValue<'scope> + 'static;
 
     /// The named key associated with this type.
-    const KEY: &'static ScopedKey<Self::Value>;
+    const KEY: &'static ScopedKey<Self::Item>;
 
     /// Installs a reference for the duration of `body`. See [`ScopedKey::set`].
-    fn set<R>(value: &Self::Value, body: impl FnOnce() -> R) -> R {
+    fn set<'scope, R>(
+        value: &'scope <Self::Item as ScopedValue<'scope>>::Value,
+        body: impl FnOnce() -> R,
+    ) -> R {
         Self::KEY.set(value, body)
     }
 
@@ -62,14 +65,18 @@ pub trait TlsKey {
     ///
     /// Panics if the key has no accessible value installed.
     #[track_caller]
-    fn with<R>(body: impl for<'a> FnOnce(&'a Self::Value) -> R) -> R {
+    fn with<R>(
+        body: impl for<'scope> FnOnce(&'scope <Self::Item as ScopedValue<'scope>>::Value) -> R,
+    ) -> R {
         Self::KEY.with(body)
     }
 
     /// Calls `body` if the key has a value. See [`ScopedKey::try_with`].
     ///
     /// Returns [`AccessError::NotInstalled`] if the reference is unavailable.
-    fn try_with<R>(body: impl for<'a> FnOnce(&'a Self::Value) -> R) -> Result<R, AccessError> {
+    fn try_with<R>(
+        body: impl for<'scope> FnOnce(&'scope <Self::Item as ScopedValue<'scope>>::Value) -> R,
+    ) -> Result<R, AccessError> {
         Self::KEY.try_with(body)
     }
 
